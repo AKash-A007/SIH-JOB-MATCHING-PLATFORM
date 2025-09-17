@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PM Internship Matcher — Demo UI</title>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f5f5;
+            color: #333;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1, h2, h3 {
+            color: #2c3e50;
+        }
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+        }
+        textarea, input {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-family: inherit;
+        }
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-right: 10px;
+            margin-bottom: 10px;
+        }
+        button:hover {
+            background-color: #2980b9;
+        }
+        button:disabled {
+            background-color: #95a5a6;
+            cursor: not-allowed;
+        }
+        .card {
+            border: 1px solid #ddd;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 10px 0;
+            background: #f9f9f9;
+        }
+        .match-card {
+            background: #e8f4fc;
+            border-left: 4px solid #3498db;
+        }
+        .quota-match {
+            background: #e8f6f3;
+            border-left: 4px solid #2ecc71;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        @media (max-width: 768px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .status-info {
+            background-color: #d6eaf8;
+            color: #2874a6;
+        }
+        .status-success {
+            background-color: #d5f5e3;
+            color: #1e8449;
+        }
+        .status-error {
+            background-color: #fadbd8;
+            color: #c0392b;
+        }
+        .evidence {
+            font-size: 0.9em;
+            color: #666;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>PM Internship Matching Demo</h1>
+        
+        <div class="section">
+            <h2>1. Upload Resume</h2>
+            <div>
+                <textarea id="resumeText" rows="6" placeholder="Paste resume text here"></textarea>
+                <div>
+                    <input type="file" id="resumeFile" accept=".txt,.pdf">
+                    <small>Note: PDF parsing is simulated in this demo</small>
+                </div>
+                <button id="uploadBtn">Upload & Parse</button>
+                <button id="indexBtn" disabled>Index into FAISS</button>
+                <div id="uploadStatus" class="status"></div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2>2. Create Job Posting</h2>
+            <div>
+                <input id="jobTitle" placeholder="Job title" value="Product Management Intern">
+                <input id="jobSkills" placeholder="Required skills (comma separated)" value="product management, communication, analytics">
+                <button id="createJobBtn">Create Job</button>
+                <div id="jobStatus" class="status"></div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2>3. Find Matches & Allocate</h2>
+            <div>
+                <button id="matchBtn" disabled>Retrieve Matches</button>
+                <button id="allocateBtn" disabled>Run Allocation</button>
+                <div id="matchStatus" class="status"></div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2>4. Results</h2>
+            <div id="results">
+                <div id="matchesContainer" style="display: none;">
+                    <h3>Top Matches</h3>
+                    <div id="matchesList"></div>
+                </div>
+                <div id="allocationContainer" style="display: none;">
+                    <h3>Allocation Results</h3>
+                    <div id="allocationList"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const apiBase = 'http://localhost:5000/api/v1';
+        let lastProfile = null;
+        let lastJob = null;
+        let lastMatches = null;
+
+        // DOM elements
+        const resumeText = document.getElementById('resumeText');
+        const resumeFile = document.getElementById('resumeFile');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const indexBtn = document.getElementById('indexBtn');
+        const uploadStatus = document.getElementById('uploadStatus');
+        
+        const jobTitle = document.getElementById('jobTitle');
+        const jobSkills = document.getElementById('jobSkills');
+        const createJobBtn = document.getElementById('createJobBtn');
+        const jobStatus = document.getElementById('jobStatus');
+        
+        const matchBtn = document.getElementById('matchBtn');
+        const allocateBtn = document.getElementById('allocateBtn');
+        const matchStatus = document.getElementById('matchStatus');
+        
+        const matchesContainer = document.getElementById('matchesContainer');
+        const matchesList = document.getElementById('matchesList');
+        const allocationContainer = document.getElementById('allocationContainer');
+        const allocationList = document.getElementById('allocationList');
+
+        // Event listeners
+        uploadBtn.addEventListener('click', uploadResume);
+        indexBtn.addEventListener('click', indexProfile);
+        createJobBtn.addEventListener('click', createJob);
+        matchBtn.addEventListener('click', retrieveMatches);
+        allocateBtn.addEventListener('click', runAllocation);
+        
+        resumeFile.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    resumeText.value = e.target.result;
+                };
+                reader.readAsText(file);
+            }
+        });
+
+        function showStatus(element, message, type = 'info') {
+            element.textContent = message;
+            element.className = `status status-${type}`;
+            setTimeout(() => {
+                element.textContent = '';
+                element.className = 'status';
+            }, 5000);
+        }
+
+        async function uploadResume() {
+            const text = resumeText.value;
+            if (!text) {
+                showStatus(uploadStatus, 'Please enter resume text or upload a file', 'error');
+                return;
+            }
+
+            try {
+                const formData = new FormData();
+                formData.append('text', text);
+                
+                showStatus(uploadStatus, 'Uploading and parsing resume...', 'info');
+                
+                const response = await fetch(apiBase + '/upload_resume', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    lastProfile = data;
+                    showStatus(uploadStatus, `Resume parsed successfully! Profile ID: ${data.profile_id}`, 'success');
+                    indexBtn.disabled = false;
+                    
+                    // Display parsed information
+                    const skills = data.skills && data.skills.length > 0 
+                        ? data.skills.join(', ') 
+                        : 'No skills detected';
+                    const education = data.education && data.education.length > 0 
+                        ? data.education.join(', ') 
+                        : 'No education detected';
+                    
+                    uploadStatus.innerHTML += `<div class="evidence">
+                        <strong>Detected Skills:</strong> ${skills}<br>
+                        <strong>Education:</strong> ${education}
+                    </div>`;
+                } else {
+                    showStatus(uploadStatus, `Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(uploadStatus, `Error: ${error.message}`, 'error');
+            }
+        }
+
+        async function indexProfile() {
+            if (!lastProfile) {
+                showStatus(uploadStatus, 'Please upload a resume first', 'error');
+                return;
+            }
+
+            try {
+                showStatus(uploadStatus, 'Indexing profile...', 'info');
+                
+                const response = await fetch(apiBase + '/index_profile', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        profile_id: lastProfile.profile_id
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    showStatus(uploadStatus, 'Profile indexed successfully!', 'success');
+                    matchBtn.disabled = false;
+                } else {
+                    showStatus(uploadStatus, `Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(uploadStatus, `Error: ${error.message}`, 'error');
+            }
+        }
+
+        async function createJob() {
+            const title = jobTitle.value;
+            const skills = jobSkills.value.split(',').map(s => s.trim()).filter(s => s);
+            
+            if (!title || skills.length === 0) {
+                showStatus(jobStatus, 'Please enter a job title and at least one skill', 'error');
+                return;
+            }
+
+            try {
+                showStatus(jobStatus, 'Creating job...', 'info');
+                
+                const response = await fetch(apiBase + '/create_job', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        title: title,
+                        required_skills: skills
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    lastJob = data;
+                    showStatus(jobStatus, `Job created successfully! Job ID: ${data.job_id}`, 'success');
+                    allocateBtn.disabled = false;
+                } else {
+                    showStatus(jobStatus, `Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(jobStatus, `Error: ${error.message}`, 'error');
+            }
+        }
+
+        async function retrieveMatches() {
+            if (!lastJob) {
+                showStatus(matchStatus, 'Please create a job first', 'error');
+                return;
+            }
+
+            try {
+                showStatus(matchStatus, 'Retrieving matches...', 'info');
+                
+                const response = await fetch(`${apiBase}/retrieve_matches?job_id=${lastJob.job_id}&topk=10`);
+                const data = await response.json();
+                
+                if (response.ok) {
+                    lastMatches = data.hits;
+                    showStatus(matchStatus, `Found ${data.hits.length} matches!`, 'success');
+                    
+                    // Display matches
+                    matchesContainer.style.display = 'block';
+                    matchesList.innerHTML = '';
+                    
+                    data.hits.forEach(match => {
+                        const card = document.createElement('div');
+                        card.className = 'card';
+                        card.innerHTML = `
+                            <h4>${match.profile_id}</h4>
+                            <div>Score: ${match.score.toFixed(4)}</div>
+                            <div class="evidence">
+                                ${match.meta.skills ? `<strong>Skills:</strong> ${match.meta.skills.join(', ')}<br>` : ''}
+                                ${match.meta.education ? `<strong>Education:</strong> ${match.meta.education}<br>` : ''}
+                                ${match.meta.district ? `<strong>District:</strong> ${match.meta.district}<br>` : ''}
+                                ${match.meta.category ? `<strong>Category:</strong> ${match.meta.category}` : ''}
+                            </div>
+                        `;
+                        matchesList.appendChild(card);
+                    });
+                } else {
+                    showStatus(matchStatus, `Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(matchStatus, `Error: ${error.message}`, 'error');
+            }
+        }
+
+        async function runAllocation() {
+            if (!lastMatches || !lastJob) {
+                showStatus(matchStatus, 'Please retrieve matches first', 'error');
+                return;
+            }
+
+            try {
+                showStatus(matchStatus, 'Running allocation algorithm...', 'info');
+                
+                // Convert matches to pairs format for allocation
+                const pairs = lastMatches.map(match => ({
+                    profile_id: match.profile_id,
+                    job_id: lastJob.job_id,
+                    score: match.score,
+                    meta: match.meta
+                }));
+                
+                // Define quotas (for demo purposes)
+                const quotas = {
+                    districts: { D1: 1, D2: 1 },
+                    categories: { GEN: 1, OBC: 1, SC: 1, ST: 1 }
+                };
+                
+                const cap_per_job = { [lastJob.job_id]: 5 };
+                
+                const response = await fetch(apiBase + '/allocate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        pairs: pairs,
+                        quotas: quotas,
+                        cap_per_job: cap_per_job
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    showStatus(matchStatus, `Allocation completed! Assigned ${data.assignments.length} candidates.`, 'success');
+                    
+                    // Display allocation results
+                    allocationContainer.style.display = 'block';
+                    allocationList.innerHTML = '';
+                    
+                    data.assignments.forEach(assignment => {
+                        const card = document.createElement('div');
+                        card.className = assignment.reason.includes('quota') 
+                            ? 'card quota-match' 
+                            : 'card match-card';
+                        
+                        card.innerHTML = `
+                            <h4>${assignment.profile_id} → ${assignment.job_id}</h4>
+                            <div>Score: ${assignment.score.toFixed(4)}</div>
+                            <div><strong>Reason:</strong> ${assignment.reason}</div>
+                            <div class="evidence">
+                                ${assignment.evidence && assignment.evidence.length > 0 
+                                    ? `<strong>Evidence:</strong> ${assignment.evidence.join(', ')}` 
+                                    : ''}
+                            </div>
+                        `;
+                        allocationList.appendChild(card);
+                    });
+                    
+                    // Show fairness summary
+                    const summary = document.createElement('div');
+                    summary.className = 'card';
+                    summary.innerHTML = `
+                        <h4>Fairness Summary</h4>
+                        <div>Total assigned: ${data.explain.total_assigned}</div>
+                        <div>District quotas fulfilled: ${JSON.stringify(data.explain.district_fulfilled || {})}</div>
+                        <div>Category quotas fulfilled: ${JSON.stringify(data.explain.category_fulfilled || {})}</div>
+                    `;
+                    allocationList.appendChild(summary);
+                } else {
+                    showStatus(matchStatus, `Error: ${data.error}`, 'error');
+                }
+            } catch (error) {
+                showStatus(matchStatus, `Error: ${error.message}`, 'error');
+            }
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "pm-internship-matching-frontend",
+  "version": "1.0.0",
+  "description": "Frontend for PM Internship Matching Demo",
+  "scripts": {
+    "serve": "python -m http.server 3000",
+    "start": "npx serve ."
+  },
+  "devDependencies": {
+    "serve": "^14.2.0"
+  }
+}
